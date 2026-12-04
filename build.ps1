@@ -6,7 +6,7 @@ $ErrorActionPreference = "Stop"
 Set-Location -Path $PSScriptRoot
 
 $AppName = "EPROM_EMU_NG_GUI"
-$MainScript = "EPROM_EMU_NG_2.0rc10_GUI1.py"
+$MainScript = "EPROM_EMU_NG_2.0rc10_GUI.py"
 $Images = @("digini.png", "eprom.png", "MGH.png")
 $VenvDir = Join-Path $PSScriptRoot ".venv"
 $VenvPython = Join-Path $VenvDir "Scripts\python.exe"

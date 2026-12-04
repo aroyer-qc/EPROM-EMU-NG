@@ -87,7 +87,7 @@ Click **Data map** to open a pop-up showing the loaded image in 64-byte blocks: 
 
 ```powershell
 python -m pip install -r requirements.txt
-python EPROM_EMU_NG_2.0rc10_GUI1.py
+python EPROM_EMU_NG_2.0rc10_GUI.py
 ```
 
 ### Build the executable
@@ -140,7 +140,7 @@ The recommended firmware and compatible versions are listed in the [original REA
 
 | File | Role |
 |---|---|
-| `EPROM_EMU_NG_2.0rc10_GUI1.py` | Graphical interface (Tkinter) |
+| `EPROM_EMU_NG_2.0rc10_GUI.py` | Graphical interface (Tkinter) |
 | `requirements.txt` | Python dependencies (`pyserial`, `pyinstaller`, `pillow`) |
 | `build.ps1` | Dependency installation and executable build |
 | `eprom.png` | Application icon (title bar, taskbar) |
@@ -254,7 +254,7 @@ Cliquer sur **Data map** pour ouvrir une fenêtre contextuelle qui montre l'imag
 
 ```powershell
 python -m pip install -r requirements.txt
-python EPROM_EMU_NG_2.0rc10_GUI1.py
+python EPROM_EMU_NG_2.0rc10_GUI.py
 ```
 
 ### Construire l'exécutable
@@ -307,7 +307,7 @@ Le firmware recommandé et les versions compatibles sont indiqués dans le [READ
 
 | Fichier | Rôle |
 |---|---|
-| `EPROM_EMU_NG_2.0rc10_GUI1.py` | Interface graphique (Tkinter) |
+| `EPROM_EMU_NG_2.0rc10_GUI.py` | Interface graphique (Tkinter) |
 | `requirements.txt` | Dépendances Python (`pyserial`, `pyinstaller`, `pillow`) |
 | `build.ps1` | Installation des dépendances et construction de l'exécutable |
 | `eprom.png` | Icône de l'application (barre de titre, barre des tâches) |
