@@ -8,7 +8,7 @@
   <b>English</b> | <a href="#francais">Français</a>
 </p>
 
-<h1 align="center">EPROM EMU NG - Graphical Interface</h1>
+<h1 align="center">EPROM EMU NG - Graphical Interface</h1>[![Donate](https://img.shields.io/badge/Donate-PayPal-green.svg)](https://www.paypal.me/aroyerqc)
 
 <p align="center">
   A graphical interface to program the <b>EPROM EMU NG</b> emulator over a serial port,
