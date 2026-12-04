@@ -13,30 +13,65 @@ $VenvPython = Join-Path $VenvDir "Scripts\python.exe"
 $IconDir = Join-Path $PSScriptRoot ".build"
 $IconPath = Join-Path $IconDir "eprom.ico"
 
+$Language = if ([System.Globalization.CultureInfo]::CurrentUICulture.TwoLetterISOLanguageName -eq "fr") { "fr" } else { "en" }
+$Messages = @{
+    fr = @{
+        NoPython      = "Python est introuvable dans le PATH."
+        CreateVenv    = "Creation de l'environnement virtuel {0}..."
+        VenvFailed    = "Creation de l'environnement virtuel echouee."
+        Installing    = "Installation des dependances Python..."
+        InstallFailed = "Installation des dependances echouee."
+        MissingImage  = "Image manquante: {0}"
+        Icon          = "Generation de l'icone {0}..."
+        IconFailed    = "Generation de l'icone echouee."
+        Building      = "Construction de l'executable avec PyInstaller..."
+        BuildFailed   = "Build PyInstaller echoue."
+        Done          = "Build termine: {0}"
+    }
+    en = @{
+        NoPython      = "Python was not found in PATH."
+        CreateVenv    = "Creating virtual environment {0}..."
+        VenvFailed    = "Failed to create the virtual environment."
+        Installing    = "Installing Python dependencies..."
+        InstallFailed = "Failed to install Python dependencies."
+        MissingImage  = "Missing image: {0}"
+        Icon          = "Generating icon {0}..."
+        IconFailed    = "Icon generation failed."
+        Building      = "Building the executable with PyInstaller..."
+        BuildFailed   = "PyInstaller build failed."
+        Done          = "Build complete: {0}"
+    }
+}
+
+function Msg([string]$Key, [object[]]$Values = @()) {
+    $Text = $Messages[$Language][$Key]
+    if ($Values.Count -gt 0) { return $Text -f $Values } else { return $Text }
+}
+
 if (-not (Get-Command python -ErrorAction SilentlyContinue)) {
-    throw "Python est introuvable dans le PATH."
+    throw (Msg "NoPython")
 }
 
 if (-not (Test-Path $VenvPython)) {
-    Write-Host "Creation de l'environnement virtuel $VenvDir..." -ForegroundColor Cyan
+    Write-Host (Msg "CreateVenv" $VenvDir) -ForegroundColor Cyan
     python -m venv $VenvDir
-    if ($LASTEXITCODE -ne 0) { throw "Creation de l'environnement virtuel echouee." }
+    if ($LASTEXITCODE -ne 0) { throw (Msg "VenvFailed") }
 }
 
 if (-not $SkipInstall) {
-    Write-Host "Installation des dependances Python..." -ForegroundColor Cyan
+    Write-Host (Msg "Installing") -ForegroundColor Cyan
     & $VenvPython -m pip install -r requirements.txt
-    if ($LASTEXITCODE -ne 0) { throw "Installation des dependances echouee." }
+    if ($LASTEXITCODE -ne 0) { throw (Msg "InstallFailed") }
 }
 
 foreach ($Image in $Images) {
-    if (-not (Test-Path $Image)) { throw "Image manquante: $Image" }
+    if (-not (Test-Path $Image)) { throw (Msg "MissingImage" $Image) }
 }
 
-Write-Host "Generation de l'icone $IconPath..." -ForegroundColor Cyan
+Write-Host (Msg "Icon" $IconPath) -ForegroundColor Cyan
 New-Item -ItemType Directory -Force -Path $IconDir | Out-Null
 & $VenvPython -c "import sys; from PIL import Image; Image.open(sys.argv[1]).convert('RGBA').save(sys.argv[2], sizes=[(16,16),(32,32),(48,48),(64,64),(256,256)])" "eprom.png" $IconPath
-if ($LASTEXITCODE -ne 0) { throw "Generation de l'icone echouee." }
+if ($LASTEXITCODE -ne 0) { throw (Msg "IconFailed") }
 
 $PyInstallerArgs = @(
     "-m", "PyInstaller",
@@ -52,9 +87,9 @@ foreach ($Image in $Images) {
 }
 $PyInstallerArgs += $MainScript
 
-Write-Host "Construction de l'executable avec PyInstaller..." -ForegroundColor Cyan
+Write-Host (Msg "Building") -ForegroundColor Cyan
 & $VenvPython @PyInstallerArgs
-if ($LASTEXITCODE -ne 0) { throw "Build PyInstaller echoue." }
+if ($LASTEXITCODE -ne 0) { throw (Msg "BuildFailed") }
 
 $Exe = Join-Path $PSScriptRoot "dist\$AppName.exe"
-Write-Host "Build termine: $Exe" -ForegroundColor Green
+Write-Host (Msg "Done" $Exe) -ForegroundColor Green
