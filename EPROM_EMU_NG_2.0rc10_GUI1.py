@@ -12,13 +12,14 @@ import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 
 VERSION = "2.0rc10 GUI"
-ADDRESS_SPACE_SIZE = 65536
+WORK_MEMORY_SIZE = 64 * 1024
 # Resolves bundled files both from source and from a PyInstaller one-file executable.
 def ResourcePath(Name):
     return Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent)) / Name
 
 
 BLOCK_SIZE = 128
+DATA_MAP_CHUNK = 64
 BAUDRATE = 115200
 TERMINAL_LINE_LIMIT = 2000
 TRACE_PREVIEW_SIZE = 48
@@ -87,6 +88,46 @@ def LoadImage(Filename, StartAddress, MemoryType):
     if not Memory:
         raise ValueError("Image contains no data")
     return Format, Memory
+
+
+def MapImageToEprom(ImageFormat, Memory, Capacity):
+    if Capacity <= 0 or (Capacity & (Capacity - 1)) != 0:
+        raise ValueError("EPROM capacity must be a positive power of two")
+
+    AddressMask = Capacity - 1
+    Mapped = {}
+    if ImageFormat == "Binary":
+        SourceStart = min(Memory)
+        MaskedStart = SourceStart & AddressMask
+        for Address, Value in Memory.items():
+            Mapped[MaskedStart + Address - SourceStart] = Value
+        if max(Mapped) >= Capacity:
+            return Mapped, "WARNING: BIN range exceeds EPROM"
+        return Mapped, ""
+
+    OverlapFound = False
+    for Address, Value in Memory.items():
+        MappedAddress = Address & AddressMask
+        if MappedAddress in Mapped:
+            OverlapFound = True
+        Mapped[MappedAddress] = Value
+    Warning = "WARNING: masked overlap (last data used)" if OverlapFound else ""
+    return Mapped, Warning
+
+
+def FormatHexLine(Memory, Address):
+    Data = bytes(Memory[Address:Address + 16])
+    HexData = " ".join(f"{Value:02X}" for Value in Data).ljust(47)
+    AsciiData = "".join(chr(Value) if 32 <= Value <= 126 else "." for Value in Data)
+    return f"{Address:04X}: {HexData}  |{AsciiData}|"
+
+
+def FormatHexView(Memory, Size=None):
+    if Size is None:
+        Size = len(Memory)
+    Size = min(max(0, Size), len(Memory))
+    Lines = [FormatHexLine(Memory, Address) for Address in range(0, Size, 16)]
+    return "\n" + "\n".join(Lines) + "\n"
 
 
 def BuildPackets(Memory, MemoryType, SaveSPI):
@@ -215,13 +256,9 @@ class NGSession:
 
     def _Program(self, Options):
         Format, Memory = LoadImage(Options["file"], Options["address"], Options["memory"])
+        Memory = {**Memory, **Options["edits"]}
         Packets = BuildPackets(Memory, Options["memory"], Options["spi"])
         self._Log(f"{Format}: {len(Memory)} bytes, 0x{min(Memory):04X}-0x{max(Memory):04X}")
-        if Options["map"]:
-            Blocks = {Address // BLOCK_SIZE for Address in Memory}
-            for Start in range(0, ADDRESS_SPACE_SIZE // BLOCK_SIZE, 32):
-                self._Log(f"0x{Start * BLOCK_SIZE:04X} " + " ".join(
-                    "*" if Block in Blocks else "-" for Block in range(Start, Start + 32)))
         if self.Port is None:
             self._Connect(Options["port"])
         else:
@@ -284,12 +321,26 @@ class NGApplication:
             Settings = {}
         self.Variables = {}
         for Key, Default in (("file", ""), ("address", "0x0000"), ("memory", "27512"),
-                             ("port", ""), ("spi", False), ("auto", False), ("map", True)):
+                             ("port", ""), ("spi", False), ("auto", False)):
             VariableType = tk.BooleanVar if isinstance(Default, bool) else tk.StringVar
             self.Variables[Key] = VariableType(Root, value=Settings.get(Key, Default))
         if self.Variables["memory"].get() not in MEMORY_TYPES:
             self.Variables["memory"].set("27512")
         self.TerminalVisible = False
+        self.HexVisible = False
+        self.WorkMemory = bytearray([0xFF]) * WORK_MEMORY_SIZE
+        self.LoadedMemory = bytearray(self.WorkMemory)
+        self.HexCursor = (0, "hex", 0)
+        self.HexAsciiVar = tk.StringVar()
+        self.HexHexVar = tk.StringVar()
+        self.HexSearchStatus = tk.StringVar()
+        self.HexSearchBytes = None
+        self.HexSearchLast = None
+        self.HexSearchIndex = -1
+        self.HexSyncing = False
+        self.HexAsciiVar.trace_add("write", lambda *Arguments: self._HexSyncFrom("ascii"))
+        self.HexHexVar.trace_add("write", lambda *Arguments: self._HexSyncFrom("hex"))
+
         self.PreviewTimer = None
         self.ImageValid = False
         self.ImageFields = {Key: tk.StringVar(value=Default) for Key, Default in (
@@ -334,9 +385,12 @@ class NGApplication:
         Controls.grid(row=0, column=0, sticky="nsew")
         Header = ttk.Frame(Controls)
         Header.pack(fill="x", pady=(0, 8))
-        ttk.Label(Header, text="EPROM EMU NG", font=("Segoe UI", 17, "bold")).pack(side="left")
+        ttk.Label(Header, text="EPROM EMU NG GUI", font=("Segoe UI", 17, "bold")).pack(side="left")
         self.TerminalButton = ttk.Button(Header, text="Terminal", style="Accent.TButton", command=self._ToggleTerminal)
         self.TerminalButton.pack(side="right")
+        self.HexButton = ttk.Button(Header, text="HexView", style="Accent.TButton", command=self._ToggleHexView)
+        self.HexButton.pack(side="right", padx=(0, 8))
+        ttk.Button(Header, text="Data map", style="Accent.TButton", command=self._ShowDataMap).pack(side="right", padx=(0, 8))
         self.Inputs = []
         Image = self._Section(Controls, "IMAGE FILE")
         ttk.Label(Image, text="File", style="Panel.TLabel", width=10).grid(row=1, column=0, sticky="w", pady=3)
@@ -367,8 +421,7 @@ class NGApplication:
         self.MemoryCombo.grid(row=1, column=1, columnspan=2, sticky="w")
         ttk.Label(Configuration, text="Capacity", style="Panel.TLabel").grid(row=2, column=0, sticky="w", pady=3)
         ttk.Label(Configuration, textvariable=self.Capacity, style="Panel.TLabel").grid(row=2, column=1, sticky="w")
-        for Row, (Key, Label) in enumerate((("spi", "Save to SPI EEPROM"), ("auto", "Auto load from SPI on startup"),
-                                            ("map", "Show data map")), 3):
+        for Row, (Key, Label) in enumerate((("spi", "Save to SPI EEPROM"), ("auto", "Auto load from SPI on startup")), 3):
             Check = ttk.Checkbutton(Configuration, text=Label, variable=self.Variables[Key], style="Panel.TCheckbutton")
             Check.grid(row=Row, column=0, columnspan=3, sticky="w", pady=1)
             self.Inputs.append(Check)
@@ -417,6 +470,44 @@ class NGApplication:
             Button = ttk.Button(Commands, text=Label, command=lambda Packet=Command: self._Start("command", Packet))
             Button.pack(side="left", padx=3)
             self.CommandButtons.append(Button)
+        self.HexPanel = ttk.Frame(self.Body, padding=(18, 0, 0, 0))
+        self.HexPanel.grid(row=0, column=2, sticky="nsew")
+        self.HexPanel.grid_remove()
+        self.HexPanel.columnconfigure(0, weight=1)
+        self.HexPanel.rowconfigure(2, weight=1)
+        ttk.Label(self.HexPanel, text="HEX VIEW", style="Terminal.TLabel").grid(row=0, column=0, columnspan=2, sticky="w", pady=(0, 8))
+        self.HexProgress = ttk.Progressbar(self.HexPanel, maximum=WORK_MEMORY_SIZE)
+        self.HexProgress.grid(row=1, column=0, columnspan=2, sticky="ew", pady=(0, 8))
+        self.HexOutput = tk.Text(self.HexPanel, state="normal", wrap="none", width=66, height=32,
+                                 background="#202733", foreground="#E8EAED", font=("Consolas", 10), borderwidth=1,
+                                 insertwidth=0)
+        self.HexOutput.tag_configure("match", background="#6B4E16")
+        self.HexOutput.tag_configure("changed", foreground="#FFB347")
+        self.HexOutput.tag_configure("cursor", background="#4A6FA5")
+        self.HexOutput.tag_raise("cursor")
+        self.HexOutput.bind("<KeyPress>", self._HexKey)
+        self.HexOutput.bind("<Button-1>", self._HexClick)
+        self.HexOutput.grid(row=2, column=0, sticky="nsew")
+        HexScroll = ttk.Scrollbar(self.HexPanel, command=self.HexOutput.yview)
+        HexScroll.grid(row=2, column=1, sticky="ns")
+        self.HexOutput.configure(yscrollcommand=HexScroll.set)
+        HexHorizontal = ttk.Scrollbar(self.HexPanel, orient="horizontal", command=self.HexOutput.xview)
+        HexHorizontal.grid(row=3, column=0, sticky="ew")
+        self.HexOutput.configure(xscrollcommand=HexHorizontal.set)
+        SearchBar = ttk.Frame(self.HexPanel)
+        SearchBar.grid(row=4, column=0, columnspan=2, sticky="ew", pady=(8, 0))
+        SearchBar.columnconfigure(1, weight=1)
+        SearchBar.columnconfigure(3, weight=2)
+        ttk.Label(SearchBar, text="ASCII").grid(row=0, column=0, padx=(0, 4))
+        AsciiEntry = ttk.Entry(SearchBar, textvariable=self.HexAsciiVar, width=14)
+        AsciiEntry.grid(row=0, column=1, sticky="ew", padx=(0, 10))
+        ttk.Label(SearchBar, text="Hex").grid(row=0, column=2, padx=(0, 4))
+        HexEntry = ttk.Entry(SearchBar, textvariable=self.HexHexVar, width=24)
+        HexEntry.grid(row=0, column=3, sticky="ew", padx=(0, 10))
+        ttk.Button(SearchBar, text="Search", style="Accent.TButton", command=self._HexSearch).grid(row=0, column=4)
+        AsciiEntry.bind("<Return>", self._HexSearch)
+        HexEntry.bind("<Return>", self._HexSearch)
+        ttk.Label(self.HexPanel, textvariable=self.HexSearchStatus, style="Terminal.TLabel").grid(row=5, column=0, columnspan=2, sticky="w", pady=(4, 0))
         Footer = ttk.Frame(Root, padding=(18, 10, 18, 10))
         Footer.pack(fill="x")
         LogoColumn = 82
@@ -458,21 +549,237 @@ class NGApplication:
         return Section
 
     def _ToggleTerminal(self):
-        Width, Height = self.Root.winfo_width(), self.Root.winfo_height()
-        if self.TerminalVisible == False:
-            self.CollapsedSize = (Width, Height)
-            self.Body.columnconfigure(0, weight=0, minsize=Width - 36)
-            self.Body.columnconfigure(1, weight=1)
+        if not (self.TerminalVisible or self.HexVisible):
+            self.CollapsedSize = (self.Root.winfo_width(), self.Root.winfo_height())
+        self.TerminalVisible = self.TerminalVisible == False
+        self.TerminalButton.configure(text="Hide terminal" if self.TerminalVisible else "Terminal")
+        self._ApplyPanels()
+
+    def _ToggleHexView(self):
+        if not (self.TerminalVisible or self.HexVisible):
+            self.CollapsedSize = (self.Root.winfo_width(), self.Root.winfo_height())
+        self.HexVisible = self.HexVisible == False
+        self._ApplyPanels()
+        if self.HexVisible:
+            Capacity = self._SelectedCapacity()
+            self._RenderHexView(Capacity)
+            self.HexProgress.configure(maximum=Capacity)
+            self.HexProgress["value"] = 0
+            self.HexOutput.focus_set()
+
+    def _SelectedCapacity(self):
+        Selected = self.Variables["memory"].get()
+        return MEMORY_TYPES[Selected][0] if Selected in MEMORY_TYPES else WORK_MEMORY_SIZE
+
+    def _RenderHexView(self, Capacity):
+        if self.HexCursor[0] >= Capacity:
+            self.HexCursor = (0, "hex", 0)
+        self.HexOutput.delete("1.0", "end")
+        self.HexOutput.insert("end", FormatHexView(self.WorkMemory, Capacity))
+        for Address in range(Capacity):
+            if self.WorkMemory[Address] != self.LoadedMemory[Address]:
+                self._HexTagChanged(Address)
+        self._PaintHexCursor()
+        self.HexOutput.see("1.0")
+
+    def _HexRange(self, Address, Zone, Nibble=None):
+        Row, Column = divmod(Address, 16)
+        Line = Row + 2
+        if Zone == "hex":
+            Start = 6 + 3 * Column + (Nibble or 0)
+            End = Start + (1 if Nibble is not None else 2)
+        else:
+            Start = 56 + Column
+            End = Start + 1
+        return f"{Line}.{Start}", f"{Line}.{End}"
+
+    def _HexTagChanged(self, Address):
+        for Zone in ("hex", "ascii"):
+            self.HexOutput.tag_add("changed", *self._HexRange(Address, Zone))
+
+    def _PaintHexCursor(self):
+        self.HexOutput.tag_remove("cursor", "1.0", "end")
+        Address, Zone, Nibble = self.HexCursor
+        self.HexOutput.tag_add("cursor", *self._HexRange(Address, Zone, Nibble))
+
+    def _HexRefreshLine(self, Address):
+        Row = Address // 16 * 16
+        Line = Row // 16 + 2
+        self.HexOutput.delete(f"{Line}.0", f"{Line}.end")
+        self.HexOutput.insert(f"{Line}.0", FormatHexLine(self.WorkMemory, Row))
+        self.HexOutput.tag_remove("changed", f"{Line}.0", f"{Line}.end")
+        for Current in range(Row, Row + 16):
+            if self.WorkMemory[Current] != self.LoadedMemory[Current]:
+                self._HexTagChanged(Current)
+        self._PaintHexCursor()
+
+    def _HexMoveCursor(self, Address, Zone, Nibble):
+        self.HexCursor = (Address, Zone, Nibble)
+        self._PaintHexCursor()
+        self.HexOutput.see(f"{Address // 16 + 2}.0")
+
+    def _HexKey(self, Event):
+        if self.Busy:
+            return "break"
+        if Event.state & 0x4 and Event.keysym.lower() == "c":
+            return None
+        Capacity = self._SelectedCapacity()
+        Address, Zone, Nibble = self.HexCursor
+        Key = Event.keysym
+        Target = None
+        if Key in ("Tab", "ISO_Left_Tab"):
+            Target = (Address, "ascii" if Zone == "hex" else "hex", 0)
+        elif Key == "Left":
+            Target = (Address, "hex", 0) if Zone == "hex" and Nibble == 1 else (Address - 1, Zone, 1 if Zone == "hex" else 0)
+        elif Key == "Right":
+            Target = (Address, "hex", 1) if Zone == "hex" and Nibble == 0 else (Address + 1, Zone, 0)
+        elif Key == "Up":
+            Target = (Address - 16, Zone, Nibble)
+        elif Key == "Down":
+            Target = (Address + 16, Zone, Nibble)
+        if Target is not None:
+            if 0 <= Target[0] < Capacity:
+                self._HexMoveCursor(*Target)
+            return "break"
+
+        Char = Event.char
+        if len(Char) != 1:
+            return "break"
+        if Zone == "hex" and Char in "0123456789abcdefABCDEF":
+            Digit = int(Char, 16)
+            Current = self.WorkMemory[Address]
+            if Nibble == 0:
+                New = (Digit << 4) | (Current & 0x0F)
+                Target = (Address, "hex", 1)
+            else:
+                New = (Current & 0xF0) | Digit
+                Target = (Address + 1, "hex", 0)
+        elif Zone == "ascii" and 32 <= ord(Char) <= 126:
+            New = ord(Char)
+            Target = (Address + 1, "ascii", 0)
+        else:
+            return "break"
+        self.WorkMemory[Address] = New
+        self._HexRefreshLine(Address)
+        if Target[0] >= Capacity:
+            Target = (Address, Target[1], Nibble)
+        self._HexMoveCursor(*Target)
+        return "break"
+
+    def _HexSyncFrom(self, Source):
+        if self.HexSyncing:
+            return
+        self.HexSyncing = True
+        try:
+            if Source == "ascii":
+                Data = self.HexAsciiVar.get().encode("ascii", errors="replace")
+                self.HexSearchBytes = Data or None
+                self.HexHexVar.set(Data.hex(" ").upper())
+            else:
+                Text = "".join(self.HexHexVar.get().split())
+                try:
+                    Data = bytes.fromhex(Text) if Text and len(Text) % 2 == 0 else None
+                except ValueError:
+                    Data = None
+                self.HexSearchBytes = Data or None
+                if Data:
+                    self.HexAsciiVar.set("".join(chr(Value) if 32 <= Value <= 126 else "." for Value in Data))
+        finally:
+            self.HexSyncing = False
+
+    def _HexSearch(self, *Arguments):
+        Pattern = self.HexSearchBytes
+        if not Pattern:
+            self.HexSearchStatus.set("Enter a valid ASCII text or an even number of hex digits.")
+            return
+        Capacity = self._SelectedCapacity()
+        Data = bytes(self.WorkMemory[:Capacity])
+        Matches = []
+        Position = Data.find(Pattern)
+        while Position >= 0:
+            Matches.append(Position)
+            Position = Data.find(Pattern, Position + 1)
+        self.HexOutput.tag_remove("match", "1.0", "end")
+        if not Matches:
+            self.HexSearchIndex = -1
+            self.HexSearchStatus.set("0 occurrence found.")
+            return
+        if Pattern == self.HexSearchLast and self.HexSearchIndex >= 0:
+            Index = (self.HexSearchIndex + 1) % len(Matches)
+        else:
+            Index = 0
+        self.HexSearchLast = Pattern
+        self.HexSearchIndex = Index
+        Address = Matches[Index]
+        for Current in range(Address, min(Address + len(Pattern), Capacity)):
+            for Zone in ("hex", "ascii"):
+                self.HexOutput.tag_add("match", *self._HexRange(Current, Zone))
+        self.HexSearchStatus.set(f"{len(Matches)} occurrence(s) found - showing {Index + 1} at 0x{Address:04X}")
+        self._HexMoveCursor(Address, "hex", 0)
+        self.HexOutput.focus_set()
+
+    def _HexClick(self, Event):
+        Line, Column = (int(Part) for Part in self.HexOutput.index(f"@{Event.x},{Event.y}").split("."))
+        Row = Line - 2
+        if Row < 0 or Row * 16 >= self._SelectedCapacity():
+            return "break"
+        if 6 <= Column < 53:
+            Offset = Column - 6
+            Address = Row * 16 + Offset // 3
+            Nibble = min(Offset % 3, 1)
+            Zone = "hex"
+        elif 56 <= Column < 72:
+            Address = Row * 16 + Column - 56
+            Nibble = 0
+            Zone = "ascii"
+        else:
+            return "break"
+        self.HexOutput.focus_set()
+        if Address < self._SelectedCapacity():
+            self._HexMoveCursor(Address, Zone, Nibble)
+        return "break"
+
+    def _ShowDataMap(self):
+        if not self.ImageValid:
+            messagebox.showinfo("Data map", "Load an image first.", parent=self.Root)
+            return
+        Capacity = self._SelectedCapacity()
+        Blocks = Capacity // DATA_MAP_CHUNK
+        Lines = []
+        for Start in range(0, Blocks, 32):
+            Row = "".join("*" if Block in self.DataBlocks else "-" for Block in range(Start, min(Start + 32, Blocks)))
+            Lines.append(f"0x{Start * DATA_MAP_CHUNK:04X}  {Row}")
+        Window = tk.Toplevel(self.Root)
+        Window.title(f"Data map - {self.Variables['memory'].get()}")
+        Window.configure(background="#FFFFFF")
+        Window.transient(self.Root)
+        Map = tk.Text(Window, font=("Consolas", 10), width=50, height=len(Lines), wrap="none",
+                      relief="flat", background="#FFFFFF", foreground="#333333", padx=12, pady=8)
+        Map.insert("end", "\n".join(Lines))
+        Map.configure(state="disabled")
+        Map.pack(fill="both", expand=True, padx=12, pady=(12, 0))
+        tk.Label(Window, text="* = data present    - = no data    (1 symbol = 64 bytes)",
+                 background="#FFFFFF", foreground="#555555", font=("Segoe UI", 9)).pack(anchor="w", padx=12, pady=(8, 0))
+        ttk.Button(Window, text="Close", command=Window.destroy).pack(pady=12)
+
+    def _ApplyPanels(self):
+        if self.TerminalVisible:
             self.Terminal.grid()
-            Width = min(Width + 580, self.Root.winfo_screenwidth() - 80)
-            self.TerminalButton.configure(text="Hide terminal")
         else:
             self.Terminal.grid_remove()
+        if self.HexVisible:
+            self.HexPanel.grid()
+        else:
+            self.HexPanel.grid_remove()
+        Panels = int(self.TerminalVisible) + int(self.HexVisible)
+        Width, Height = self.CollapsedSize
+        if Panels:
+            self.Body.columnconfigure(0, weight=0, minsize=Width - 36)
+            Width = min(Width + 580 * Panels, self.Root.winfo_screenwidth() - 80)
+        else:
             self.Body.columnconfigure(0, weight=1, minsize=580)
-            self.Body.columnconfigure(1, weight=0)
-            Width, Height = self.CollapsedSize
-            self.TerminalButton.configure(text="Terminal")
-        self.TerminalVisible = self.TerminalVisible == False
+        self.Body.columnconfigure(1, weight=int(self.TerminalVisible))
+        self.Body.columnconfigure(2, weight=int(self.HexVisible))
         Left = max(0, min(self.Root.winfo_x(), self.Root.winfo_screenwidth() - Width - 20))
         Top = max(0, min(self.Root.winfo_y(), self.Root.winfo_screenheight() - Height - 60))
         self.Root.geometry(f"{Width}x{Height}+{Left}+{Top}")
@@ -485,6 +792,10 @@ class NGApplication:
     def _PreviewImage(self):
         self.PreviewTimer = None
         self.ImageValid = False
+        self.HexSearchStatus.set("")
+        self.HexOutput.tag_remove("match", "1.0", "end")
+        self.HexSearchLast = None
+        self.HexSearchIndex = -1
         self.Capacity.set(f"{MEMORY_TYPES[self.Variables['memory'].get()][0] // 1024} KB")
         for Key, Field in self.ImageFields.items():
             Field.set("Not loaded" if Key == "format" else "-")
@@ -497,7 +808,19 @@ class NGApplication:
                 self.ImageFields["span"].set(f"0x{min(Memory):04X} - 0x{max(Memory):04X}")
                 self.ImageFields["checksum"].set(f"0x{sum(Memory.values()) & 0xFFFF:04X}")
                 self.ImageValid = True
-                self.Status.set("Image loaded. Ready to program.")
+                Capacity = MEMORY_TYPES[self.Variables["memory"].get()][0]
+                Mapped, Warning = MapImageToEprom(Format, Memory, Capacity)
+                self.WorkMemory[:] = bytes([0xFF]) * WORK_MEMORY_SIZE
+                for Address, Value in Mapped.items():
+                    if Address < Capacity:
+                        self.WorkMemory[Address] = Value
+                self.DataBlocks = {Address // DATA_MAP_CHUNK for Address in Mapped if Address < Capacity}
+                self.LoadedMemory = bytearray(self.WorkMemory)
+                if self.HexVisible:
+                    self._RenderHexView(Capacity)
+                self.HexProgress.configure(maximum=Capacity)
+                self.HexProgress["value"] = 0
+                self.Status.set(f"Image loaded. Ready to program. {Warning}".rstrip())
             except (OSError, ValueError) as Error:
                 self.ImageFields["format"].set("Invalid image")
                 self.Status.set(f"Load error: {Error}")
@@ -560,6 +883,8 @@ class NGApplication:
 
     def _Program(self):
         Options = self._Options()
+        Options["edits"] = {Address: self.WorkMemory[Address] for Address in range(WORK_MEMORY_SIZE)
+                            if self.WorkMemory[Address] != self.LoadedMemory[Address]}
         try:
             if not Options["port"]:
                 raise ValueError("Select a serial port")

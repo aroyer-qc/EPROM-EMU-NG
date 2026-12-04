@@ -29,6 +29,32 @@ This version adds a graphical interface that stays open during the transfer, a b
 
 ---
 
+## Feature details
+
+### Built-in terminal
+
+![Terminal](Images/Terminal.png)
+
+Click **Terminal** to open the exchange log. Each frame is timestamped and shows its direction (`TX` sent to the emulator, `RX` received), its length and its content. Commands, data and errors use different colours, so a failed exchange is easy to spot. **Emulation ON** / **Emulation OFF** send the matching command, **Clear** empties the view and **Save log...** writes it to a file.
+
+### HEX view
+
+![HexView](Images/HexView.png)
+
+Click **HexView** to see the loaded image as a hex dump with an ASCII column, sized to the selected EPROM.
+
+* **Editing**: click a byte and type. The hex column accepts `0-9` and `A-F` only; the ASCII column accepts printable characters. Typing overwrites, it never inserts or deletes. Arrow keys, Tab and Up/Down move the cursor.
+* **Changes**: modified bytes turn orange, so they are easy to find against the original file. They are sent when you click **Program**. The image file on disk is not modified.
+* **Search**: type text in the ASCII field or hex bytes in the Hex field (the two fields stay synchronized), then click **Search** or press Enter. Each click moves to the next occurrence and wraps around at the end. The status line shows the number of occurrences found and the current position. Changing the image clears the search result.
+
+### Data map
+
+<img src="Images/DataMap.png" width="320" alt="Data map">
+
+Click **Data map** to open a pop-up showing the loaded image in 64-byte blocks: `*` means the block contains data, `-` means it is empty. The addresses are listed on the left. Close the window when you are done. The 64-byte size only affects this display; the transfer to the emulator still uses its own 128-byte blocks.
+
+---
+
 ## What changed
 
 | Area | Original version | Current version |
@@ -37,8 +63,9 @@ This version adds a graphical interface that stays open during the transfer, a b
 | **Exchange display** | Text output scrolling in the console. | **Built-in terminal** (*Terminal* button at the top right): timestamped TX/RX frames, colour-coded (commands, data, errors). |
 | **Emulator commands** | Not available from the interface. | *Emulation ON* / *Emulation OFF* buttons in the terminal. |
 | **Log** | Not available. | *Clear* and *Save log...* buttons in the terminal. |
+| **HEX view** | Not available. | *HexView* button at the top right: hex and ASCII dump of the loaded image, mapped to the selected EPROM size. Bytes can be edited in place (overwrite only); modified bytes are shown in orange and are programmed. A bottom bar with synchronized ASCII and Hex fields and a *Search* button finds each occurrence in turn, with a status line showing the count. |
 | **Image preview** | Not available. | Format, size, address span, checksum and capacity shown before programming. Loading errors are reported in the window. |
-| **Memory map** | Shown once the image is loaded. | *Show data map* option: a map in 128-byte blocks written to the terminal. |
+| **Memory map** | Written to the console after loading. | *Data map* button: a pop-up map in 64-byte blocks of the loaded image. |
 | **Connection** | Port chosen before each submit. | Explicit *Connect* / *Disconnect* buttons and *Refresh* for the port list. |
 | **Branding** | Standard window icon. | **EPROM** icon in the title bar and taskbar, **MGH** and **Digini** logos in the footer. |
 | **Installation** | Python and libraries installed by hand. | `build.ps1` script that creates a virtual environment, installs the dependencies and produces a **standalone Windows executable**. |
@@ -88,9 +115,10 @@ The executable is created at `dist\EPROM_EMU_NG_GUI.exe`. Logos and icon are emb
 4. **Options**:
    * *Save to SPI EEPROM*: saves the image to the emulator's SPI memory.
    * *Auto load from SPI on startup*: reloads the image when the emulator starts.
-   * *Show data map*: prints the memory usage map to the terminal.
 5. Click **Connect**, then **Program**. Progress and result appear in the window.
 6. Click **Terminal** to follow the exchanges, send *Emulation ON/OFF* or save the log.
+7. Click **HexView** to inspect the loaded data. Edit bytes in the hex column (`0-9`, `A-F`) or the ASCII column (printable characters) by overwriting; modified bytes turn orange and are sent when you program. Use the bottom bar to type ASCII or hex (the two fields stay synchronized) and click **Search** (or press Enter) to jump to each occurrence in turn; the status line shows the count. Nothing is read back from the emulator.
+8. Click **Data map** to see which 64-byte blocks of the loaded image contain data (`*`) and which are empty (`-`). The window can be closed after viewing.
 
 ### Supported EPROM types
 
@@ -168,6 +196,32 @@ Cette version ajoute une interface graphique qui reste ouverte pendant le transf
 
 ---
 
+## Détail des fonctionnalités
+
+### Terminal intégré
+
+![Terminal](Images/Terminal.png)
+
+Cliquer sur **Terminal** pour ouvrir le journal des échanges. Chaque trame est horodatée et indique son sens (`TX` envoyé à l'émulateur, `RX` reçu), sa longueur et son contenu. Les commandes, les données et les erreurs ont des couleurs différentes, ce qui permet de repérer rapidement un échec. **Emulation ON** / **Emulation OFF** envoient la commande correspondante, **Effacer** vide l'affichage et **Enregistrer le log...** l'écrit dans un fichier.
+
+### Vue HEX
+
+![HexView](Images/HexView.png)
+
+Cliquer sur **HexView** pour voir l'image chargée sous forme de dump hexadécimal avec une colonne ASCII, dimensionné à l'EPROM sélectionnée.
+
+* **Édition** : cliquer sur un octet et saisir. La colonne hex accepte seulement `0-9` et `A-F` ; la colonne ASCII accepte les caractères imprimables. La saisie remplace l'octet, elle n'insère ni ne supprime jamais. Les flèches, Tab et Haut/Bas déplacent le curseur.
+* **Modifications** : les octets modifiés passent en orange pour les repérer facilement par rapport au fichier original. Ils sont envoyés lorsqu'on clique sur **Program**. Le fichier image sur le disque n'est pas modifié.
+* **Recherche** : saisir du texte dans le champ ASCII ou des octets hex dans le champ Hex (les deux champs restent synchronisés), puis cliquer sur **Search** ou appuyer sur Entrée. Chaque clic passe à l'occurrence suivante et revient au début à la fin. La ligne d'état indique le nombre d'occurrences trouvées et la position courante. Un rechargement d'image efface le résultat de la recherche.
+
+### Carte mémoire (Data map)
+
+<img src="Images/DataMap.png" width="320" alt="Carte mémoire">
+
+Cliquer sur **Data map** pour ouvrir une fenêtre contextuelle qui montre l'image chargée par blocs de 64 octets : `*` signifie que le bloc contient des données, `-` qu'il est vide. Les adresses sont listées à gauche. Fermer la fenêtre après consultation. La taille de 64 octets ne concerne que cet affichage ; le transfert vers l'émulateur utilise toujours ses propres blocs de 128 octets.
+
+---
+
 ## Ce qui a changé
 
 | Domaine | Version originale | Version actuelle |
@@ -176,8 +230,9 @@ Cette version ajoute une interface graphique qui reste ouverte pendant le transf
 | **Affichage des échanges** | Sortie texte défilant dans la console. | **Terminal intégré** (bouton *Terminal* en haut à droite) : trames TX/RX horodatées, code couleur (commandes, données, erreurs). |
 | **Commandes de l'émulateur** | Non disponibles depuis l'interface. | Boutons *Emulation ON* / *Emulation OFF* dans le terminal. |
 | **Journal** | Non disponible. | Boutons *Effacer* et *Enregistrer le log...* dans le terminal. |
+| **Vue hexadécimale** | Non disponible. | Bouton *HexView* en haut à droite : affichage hexadécimal et ASCII de l'image chargée, ramenée à la taille de l'EPROM sélectionnée. Les octets se modifient sur place (remplacement seulement) ; les octets modifiés apparaissent en orange et sont programmés. Une barre en bas avec les champs ASCII et Hex synchronisés et un bouton *Search* trouve chaque occurrence tour à tour, avec le nombre d'occurrences affiché. |
 | **Aperçu de l'image** | Non disponible. | Format, taille, plage d'adresses, checksum et capacité affichés avant la programmation. Les erreurs de chargement sont signalées dans la fenêtre. |
-| **Carte mémoire** | Affichée à la fin du chargement de l'image. | Option *Show data map* : carte par blocs de 128 octets, écrite dans le terminal. |
+| **Carte mémoire** | Écrite dans la console après le chargement. | Bouton *Data map* : fenêtre contextuelle avec la carte par blocs de 64 octets de l'image chargée. |
 | **Connexion** | Choix du port à chaque envoi. | Boutons *Connect* / *Disconnect* explicites et *Refresh* pour la liste des ports. |
 | **Identité visuelle** | Présentation sobre centrée sur les champs. | Icône **EPROM** dans la barre de titre et la barre des tâches, logos **MGH** et **Digini** dans le pied de page. |
 | **Installation** | Python + bibliothèques à installer à la main. | Script `build.ps1` qui crée un environnement virtuel, installe les dépendances et produit un **exécutable Windows autonome**. |
@@ -227,9 +282,10 @@ L'exécutable est créé dans `dist\EPROM_EMU_NG_GUI.exe`. Les logos et l'icône
 4. **Options** :
    * *Save to SPI EEPROM* : sauvegarde l'image dans la mémoire SPI de l'émulateur.
    * *Auto load from SPI on startup* : recharge l'image au démarrage de l'émulateur.
-   * *Show data map* : affiche la carte d'utilisation mémoire dans le terminal.
 5. Cliquer sur **Connect**, puis sur **Program**. La progression et le résultat s'affichent dans la fenêtre.
 6. Cliquer sur **Terminal** pour suivre les échanges, envoyer *Emulation ON/OFF* ou enregistrer le log.
+7. Cliquer sur **HexView** pour consulter les données chargées. Modifier les octets dans la colonne hex (`0-9`, `A-F`) ou ASCII (caractères imprimables) par remplacement ; les octets modifiés passent en orange et sont envoyés lors de la programmation. Utiliser la barre en bas pour saisir de l'ASCII ou de l'hex (les deux champs restent synchronisés) et cliquer sur **Search** (ou Entrée) pour aller à chaque occurrence tour à tour ; la ligne d'état affiche le nombre. Rien n'est relu depuis l'émulateur.
+8. Cliquer sur **Data map** pour voir quels blocs de 64 octets de l'image contiennent des données (`*`) et lesquels sont vides (`-`). La fenêtre se ferme après consultation.
 
 ### Types d'EPROM pris en charge
 
